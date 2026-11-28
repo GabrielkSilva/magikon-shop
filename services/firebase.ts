@@ -1,6 +1,6 @@
 import { initializeApp, getApps } from 'firebase/app';
 import type { FirebaseApp } from 'firebase/app';
-import { getFirestore, collection, addDoc, deleteDoc, updateDoc, doc, onSnapshot, query, orderBy } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, addDoc, deleteDoc, updateDoc, doc, onSnapshot, query, orderBy } from 'firebase/firestore';
 import type { Firestore } from 'firebase/firestore';
 import { FirebaseConfig } from '../types';
 
@@ -61,7 +61,15 @@ export const initFirebase = (): boolean => {
     const config = stored || defaultFirebaseConfig;
     
     app = initializeApp(config);
-    db = getFirestore(app);
+    try {
+      // Cache local em IndexedDB: reload mostra os dados na hora, depois sincroniza
+      db = initializeFirestore(app, {
+        localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+      });
+    } catch (cacheError) {
+      console.warn("Cache local do Firestore indisponível, usando modo online:", cacheError);
+      db = getFirestore(app);
+    }
     return true;
   } catch (error) {
     console.error("Erro na inicialização do Firebase:", error);
@@ -78,13 +86,27 @@ initFirebase();
 export const PRODUCTS_COLLECTION = 'products';
 export const CATEGORIES_COLLECTION = 'categories';
 
-export const subscribeToCollection = (collectionName: string, callback: (data: any[]) => void) => {
-  if (!db) return () => {};
+export const subscribeToCollection = (
+  collectionName: string,
+  callback: (data: any[]) => void,
+  onError?: (error: Error) => void
+) => {
+  if (!db) {
+    onError?.(new Error("Banco de dados não conectado."));
+    return () => {};
+  }
   const q = query(collection(db, collectionName), orderBy('createdAt', 'desc'));
-  return onSnapshot(q, (snapshot) => {
-    const items = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-    callback(items);
-  });
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      callback(items);
+    },
+    (error) => {
+      console.error(`Erro ao ouvir ${collectionName}:`, error);
+      onError?.(error);
+    }
+  );
 };
 
 export const addItem = async (collectionName: string, data: any) => {
@@ -125,10 +147,15 @@ const fileToBase64 = (file: File): Promise<string> => {
   });
 };
 
+export interface UploadedImage {
+  url: string;   // imagem em tamanho cheio
+  thumb: string; // versão menor para o grid (medium > display > full)
+}
+
 /**
  * Faz upload da imagem para o ImgBB
  */
-export const uploadImage = async (file: File): Promise<string> => {
+export const uploadImage = async (file: File): Promise<UploadedImage> => {
   const stored = getStoredConfig();
   const apiKey = stored?.imgbbApiKey || DEFAULT_IMGBB_API_KEY;
 
@@ -164,7 +191,9 @@ export const uploadImage = async (file: File): Promise<string> => {
       throw new Error(data.error?.message || 'Falha no upload da imagem');
     }
 
-    return data.data.url;
+    const url: string = data.data.url;
+    const thumb: string = data.data.medium?.url || data.data.display_url || url;
+    return { url, thumb };
   } catch (error: any) {
     console.error("Erro no upload ImgBB:", error);
     

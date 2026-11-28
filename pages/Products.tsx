@@ -53,7 +53,7 @@ export const ProductsPage: React.FC = () => {
     try {
       let imageUrl = '';
       if (imageFile) {
-        imageUrl = await uploadImage(imageFile);
+        imageUrl = (await uploadImage(imageFile)).url;
       } else {
         // Placeholder if no image provided? Or block?
         // Let's use a placeholder service

@@ -1,38 +1,51 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Layout } from './components/Layout';
-import { Plus, Trash2, Search, Upload, Image as ImageIcon, PackageOpen, Edit2, FolderOpen, X } from 'lucide-react';
+import { Plus, Trash2, Search, Upload, PackageOpen, Edit2, FolderOpen, X, Loader2, AlertTriangle, RotateCw } from 'lucide-react';
 import { Category, Product } from './types';
 import { Button } from './components/ui/Button';
 import { Input } from './components/ui/Input';
 import { Modal } from './components/ui/Modal';
-import { 
-  subscribeToCollection, 
-  addItem, 
-  updateItem, 
-  deleteItem, 
+import { SmartImage } from './components/ui/SmartImage';
+import {
+  subscribeToCollection,
+  addItem,
+  updateItem,
+  deleteItem,
   uploadImage,
-  PRODUCTS_COLLECTION, 
-  CATEGORIES_COLLECTION 
+  PRODUCTS_COLLECTION,
+  CATEGORIES_COLLECTION
 } from './services/firebase';
 
+interface ProductImage {
+  url: string;
+  thumb: string;
+}
+
+// Normaliza imagens do produto (suporte a legado: só `imageUrl`, sem `thumbs`)
+const getProductImages = (product: Product): ProductImage[] => {
+  const urls = product.images && product.images.length > 0
+    ? product.images
+    : (product.imageUrl ? [product.imageUrl] : []);
+  return urls.map((url, i) => ({ url, thumb: product.thumbs?.[i] || url }));
+};
+
 // --- Componente ProductCard (Atualizado) ---
-interface ProductCardProps { 
+interface ProductCardProps {
   product: Product;
   getCategoryName: (id: string) => string;
   onEdit: (p: Product) => void;
   onDelete: (id: string) => void;
 }
 
-const ProductCard: React.FC<ProductCardProps> = ({ 
-  product, 
-  getCategoryName, 
-  onEdit, 
-  onDelete 
+const ProductCard: React.FC<ProductCardProps> = ({
+  product,
+  getCategoryName,
+  onEdit,
+  onDelete
 }) => {
   // Garante que temos um array de imagens. Se 'images' não existir, usa 'imageUrl'.
-  const images = product.images && product.images.length > 0 
-    ? product.images 
-    : (product.imageUrl ? [product.imageUrl] : []);
+  const images = getProductImages(product);
+  const preloadedRef = useRef(false);
 
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
 
@@ -49,6 +62,11 @@ const ProductCard: React.FC<ProductCardProps> = ({
 
   // Handlers para o delay do tooltip (Agora no Card)
   const handleMouseEnter = () => {
+    // Pré-carrega as outras imagens do carrossel só quando o usuário demonstra interesse
+    if (!preloadedRef.current && images.length > 1) {
+      preloadedRef.current = true;
+      images.slice(1).forEach(img => { new Image().src = img.thumb; });
+    }
     tooltipTimeoutRef.current = setTimeout(() => {
       setShowTooltip(true);
     }, 500); // 500ms de delay para aparecer
@@ -63,32 +81,20 @@ const ProductCard: React.FC<ProductCardProps> = ({
   };
 
   return (
-    <div 
+    <div
       className="group bg-card border border-zinc-800 rounded-xl overflow-hidden hover:border-brand-500/30 transition-all duration-300 flex flex-col relative"
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
     >
       {/* Container da Imagem */}
       <div className="relative aspect-[21/9.5] bg-zinc-900 overflow-hidden border-b border-zinc-800/50 group/image">
-        
-        {/* Renderiza TODAS as imagens empilhadas para pré-carregamento (Carrossel Instantâneo) */}
-        {images.length > 0 ? (
-          images.map((img, idx) => (
-            <img 
-              key={idx}
-              src={img} 
-              alt={`${product.name} - ${idx + 1}`} 
-              className={`
-                absolute inset-0 w-full h-full object-cover transition-opacity duration-300
-                ${currentImageIndex === idx ? 'opacity-100 z-10' : 'opacity-0 z-0'}
-              `} 
-            />
-          ))
-        ) : (
-          <div className="flex items-center justify-center h-full text-zinc-600">
-            <ImageIcon size={32} />
-          </div>
-        )}
+
+        {/* Renderiza só a imagem atual (com retry e fallback thumb -> full) */}
+        <SmartImage
+          sources={images[currentImageIndex] ? [images[currentImageIndex].thumb, images[currentImageIndex].url] : []}
+          alt={`${product.name} - ${currentImageIndex + 1}`}
+          className="absolute inset-0 w-full h-full object-cover"
+        />
 
         {/* Toggles Numéricos (Canto Superior Esquerdo) */}
         {hasMultipleImages && (
@@ -102,8 +108,8 @@ const ProductCard: React.FC<ProductCardProps> = ({
                  }}
                  className={`
                    w-6 h-6 rounded flex items-center justify-center text-xs font-bold transition-all backdrop-blur-md border shadow-sm
-                   ${currentImageIndex === idx 
-                     ? 'bg-white text-black border-white scale-105 shadow-md' 
+                   ${currentImageIndex === idx
+                     ? 'bg-white text-black border-white scale-105 shadow-md'
                      : 'bg-black/60 text-white/90 border-transparent hover:bg-black/80 hover:border-zinc-500'}
                  `}
                >
@@ -113,7 +119,7 @@ const ProductCard: React.FC<ProductCardProps> = ({
           </div>
         )}
       </div>
-      
+
       {/* Infos e Ações */}
       <div className="p-4 flex-1 flex flex-col">
         <div className="flex justify-between items-start mb-2 gap-2 relative">
@@ -135,21 +141,21 @@ const ProductCard: React.FC<ProductCardProps> = ({
             )}
           </div>
         </div>
-        
+
         <div className="flex items-center justify-between mt-auto pt-3">
           <span className="inline-flex items-center px-2 py-1 rounded text-xs font-medium bg-zinc-800 text-zinc-400 border border-zinc-700">
             {getCategoryName(product.categoryId)}
           </span>
 
           <div className="flex gap-1">
-             <button 
+             <button
               onClick={() => onEdit(product)}
               className="p-1.5 text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-md transition-colors"
               title="Editar"
             >
               <Edit2 size={16} />
              </button>
-             <button 
+             <button
               onClick={() => onDelete(product.id)}
               className="p-1.5 text-zinc-400 hover:text-red-400 hover:bg-red-500/10 rounded-md transition-colors"
               title="Excluir"
@@ -167,11 +173,14 @@ function App() {
   // --- Estados de Dados ---
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
-  
+
   // --- Estados de UI ---
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(false);
-  
+  const [loadingData, setLoadingData] = useState(true);
+  const [dataError, setDataError] = useState<string | null>(null);
+  const [subscriptionKey, setSubscriptionKey] = useState(0);
+
   // Modais
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
@@ -180,10 +189,10 @@ function App() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [prodName, setProdName] = useState('');
   const [prodCategoryId, setProdCategoryId] = useState('');
-  
+
   // Gestão de Imagens
   const [prodNewFiles, setProdNewFiles] = useState<File[]>([]);
-  const [prodExistingImages, setProdExistingImages] = useState<string[]>([]); // URLs já salvas
+  const [prodExistingImages, setProdExistingImages] = useState<ProductImage[]>([]); // Imagens já salvas
   const [prodPreviews, setProdPreviews] = useState<string[]>([]); // Previews locais das novas imagens
 
   // --- Estado do Formulário de Categoria ---
@@ -191,13 +200,27 @@ function App() {
 
   // --- Carregamento Inicial ---
   useEffect(() => {
-    const unsubProd = subscribeToCollection(PRODUCTS_COLLECTION, (data) => setProducts(data as Product[]));
-    const unsubCat = subscribeToCollection(CATEGORIES_COLLECTION, (data) => setCategories(data as Category[]));
+    setLoadingData(true);
+    setDataError(null);
+    const handleError = (error: Error) => {
+      setDataError(error.message || 'Erro desconhecido');
+      setLoadingData(false);
+    };
+    const unsubProd = subscribeToCollection(
+      PRODUCTS_COLLECTION,
+      (data) => {
+        setProducts(data as Product[]);
+        setDataError(null);
+        setLoadingData(false);
+      },
+      handleError
+    );
+    const unsubCat = subscribeToCollection(CATEGORIES_COLLECTION, (data) => setCategories(data as Category[]), handleError);
     return () => {
       unsubProd();
       unsubCat();
     };
-  }, []);
+  }, [subscriptionKey]);
 
   // --- Handlers de Produto ---
 
@@ -210,13 +233,9 @@ function App() {
       setEditingProduct(product);
       setProdName(product.name);
       setProdCategoryId(product.categoryId);
-      
+
       // Carrega imagens existentes (suporte a legado usando imageUrl se images estiver vazio)
-      const existing = product.images && product.images.length > 0 
-        ? product.images 
-        : (product.imageUrl ? [product.imageUrl] : []);
-        
-      setProdExistingImages(existing);
+      setProdExistingImages(getProductImages(product));
     } else {
       setEditingProduct(null);
       setProdName('');
@@ -253,25 +272,24 @@ function App() {
     try {
       // 1. Upload das novas imagens
       const uploadPromises = prodNewFiles.map(file => uploadImage(file));
-      const newImageUrls = await Promise.all(uploadPromises);
+      const newImages = await Promise.all(uploadPromises);
 
       // 2. Combinar imagens existentes com novas
-      const finalImages = [...prodExistingImages, ...newImageUrls];
+      const finalImages: ProductImage[] = [...prodExistingImages, ...newImages];
 
-      // 3. Define a imagem "capa" (primeira da lista)
-      let mainImageUrl = finalImages.length > 0 ? finalImages[0] : '';
-      
       // Fallback se nenhuma imagem for fornecida
       if (finalImages.length === 0) {
-         mainImageUrl = `https://picsum.photos/seed/${encodeURIComponent(prodName)}/400/400`;
-         finalImages.push(mainImageUrl);
+         const placeholder = `https://picsum.photos/seed/${encodeURIComponent(prodName)}/400/400`;
+         finalImages.push({ url: placeholder, thumb: placeholder });
       }
 
+      // 3. Define a imagem "capa" (primeira da lista)
       const productData = {
         name: prodName,
         categoryId: prodCategoryId,
-        imageUrl: mainImageUrl, // Compatibilidade
-        images: finalImages,    // Multi-imagens
+        imageUrl: finalImages[0].url,          // Compatibilidade
+        images: finalImages.map(i => i.url),   // Multi-imagens
+        thumbs: finalImages.map(i => i.thumb), // Versões leves para o grid
       };
 
       if (editingProduct) {
@@ -302,7 +320,7 @@ function App() {
     if (!catName) return;
     setLoading(true);
     try {
-      await addItem(CATEGORIES_COLLECTION, { 
+      await addItem(CATEGORIES_COLLECTION, {
         name: catName
       });
       setCatName('');
@@ -322,13 +340,13 @@ function App() {
 
   // --- Utilitários ---
   const getCategoryName = (id: string) => categories.find(c => c.id === id)?.name || 'Sem categoria';
-  
+
   const filteredProducts = products.filter(p => p.name.toLowerCase().includes(search.toLowerCase()));
 
   // --- Paginação ---
   const ITEMS_PER_PAGE = 16;
   const [currentPage, setCurrentPage] = useState(1);
-  
+
   // Reseta a página quando a busca muda
   useEffect(() => {
     setCurrentPage(1);
@@ -344,13 +362,13 @@ function App() {
     <Layout>
       {/* Barra de Ações e Busca */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-        
+
         {/* Barra de Busca */}
         <div className="relative w-full md:max-w-md">
           <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
             <Search className="text-zinc-500" size={18} />
           </div>
-          <input 
+          <input
             type="text"
             placeholder="Buscar produtos..."
             value={search}
@@ -372,8 +390,24 @@ function App() {
         </div>
       </div>
 
+      {dataError && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6 p-4 rounded-lg border border-red-500/30 bg-red-500/10 text-sm text-red-200">
+          <div className="flex items-start gap-2">
+            <AlertTriangle size={18} className="shrink-0 mt-0.5" />
+            <span>Não foi possível carregar os produtos: {dataError}</span>
+          </div>
+          <Button variant="secondary" size="sm" onClick={() => setSubscriptionKey(k => k + 1)}>
+            <RotateCw size={14} className="mr-2" /> Tentar de novo
+          </Button>
+        </div>
+      )}
+
       {/* Grid de Produtos */}
-      {products.length === 0 ? (
+      {loadingData && products.length === 0 ? (
+        <div className="flex items-center justify-center py-32 text-zinc-500">
+          <Loader2 size={24} className="animate-spin mr-3" /> Carregando produtos...
+        </div>
+      ) : products.length === 0 && dataError ? null : products.length === 0 ? (
          <div className="text-center py-32 border border-dashed border-zinc-800 rounded-xl bg-zinc-900/20">
          <div className="mx-auto w-16 h-16 bg-zinc-800 rounded-full flex items-center justify-center text-zinc-400 mb-4">
            <PackageOpen size={32} />
@@ -390,7 +424,7 @@ function App() {
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-6">
             {currentProducts.map((product) => (
-              <ProductCard 
+              <ProductCard
                 key={product.id}
                 product={product}
                 getCategoryName={getCategoryName}
@@ -407,8 +441,8 @@ function App() {
                 Mostrando <span className="font-medium text-white">{(currentPage - 1) * ITEMS_PER_PAGE + 1}</span> a <span className="font-medium text-white">{Math.min(currentPage * ITEMS_PER_PAGE, filteredProducts.length)}</span> de <span className="font-medium text-white">{filteredProducts.length}</span> produtos
               </div>
               <div className="flex gap-2">
-                <Button 
-                  variant="secondary" 
+                <Button
+                  variant="secondary"
                   onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
                   disabled={currentPage === 1}
                 >
@@ -420,8 +454,8 @@ function App() {
                       key={page}
                       onClick={() => setCurrentPage(page)}
                       className={`w-8 h-8 rounded-md flex items-center justify-center text-sm font-medium transition-colors ${
-                        currentPage === page 
-                          ? 'bg-brand-500 text-white' 
+                        currentPage === page
+                          ? 'bg-brand-500 text-white'
                           : 'text-zinc-400 hover:bg-zinc-800 hover:text-white'
                       }`}
                     >
@@ -429,8 +463,8 @@ function App() {
                     </button>
                   ))}
                 </div>
-                <Button 
-                  variant="secondary" 
+                <Button
+                  variant="secondary"
                   onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
                   disabled={currentPage === totalPages}
                 >
@@ -443,23 +477,23 @@ function App() {
       )}
 
       {/* --- MODAL DE PRODUTO (Criar / Editar) --- */}
-      <Modal 
-        isOpen={isProductModalOpen} 
-        onClose={() => setIsProductModalOpen(false)} 
+      <Modal
+        isOpen={isProductModalOpen}
+        onClose={() => setIsProductModalOpen(false)}
         title={editingProduct ? "Editar Produto" : "Novo Produto"}
       >
         <form onSubmit={handleProductSubmit} className="space-y-5">
           {/* Upload de Imagem Multipla */}
           <div className="w-full space-y-3">
             <label className="block text-xs font-medium text-zinc-400 uppercase tracking-wider">Imagens do Produto</label>
-            
+
             {/* Grid de Previews */}
             {(prodExistingImages.length > 0 || prodPreviews.length > 0) && (
               <div className="grid grid-cols-4 gap-3 mb-3">
                 {/* Imagens Existentes (vindas do BD) */}
-                {prodExistingImages.map((url, idx) => (
-                  <div key={`existing-${idx}`} className="relative group aspect-square rounded-md overflow-hidden border border-zinc-700">
-                    <img src={url} alt="Existente" className="w-full h-full object-cover" />
+                {prodExistingImages.map((img, idx) => (
+                  <div key={`existing-${img.url}`} className="relative group aspect-square rounded-md overflow-hidden border border-zinc-700">
+                    <SmartImage sources={[img.thumb, img.url]} alt="Existente" className="w-full h-full object-cover" />
                     <button
                       type="button"
                       onClick={() => removeExistingImage(idx)}
@@ -472,7 +506,7 @@ function App() {
                     </div>
                   </div>
                 ))}
-                
+
                 {/* Novas Imagens (Preview local) */}
                 {prodPreviews.map((url, idx) => (
                   <div key={`new-${idx}`} className="relative group aspect-square rounded-md overflow-hidden border border-brand-500/50">
@@ -494,12 +528,12 @@ function App() {
 
             {/* Dropzone */}
             <div className="relative border-2 border-dashed border-zinc-700 rounded-lg h-32 flex flex-col items-center justify-center text-center hover:border-brand-500 hover:bg-zinc-800/50 transition-colors cursor-pointer overflow-hidden">
-              <input 
-                type="file" 
+              <input
+                type="file"
                 accept="image/*"
-                multiple 
+                multiple
                 onChange={handleProductImageChange}
-                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" 
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
               />
               <div className="flex flex-col items-center p-4 pointer-events-none">
                 <div className="w-8 h-8 bg-zinc-800 rounded-full flex items-center justify-center text-zinc-400 mb-2">
@@ -511,8 +545,8 @@ function App() {
             </div>
           </div>
 
-          <Input 
-            label="Nome do Produto" 
+          <Input
+            label="Nome do Produto"
             value={prodName}
             onChange={(e) => setProdName(e.target.value)}
             required
@@ -546,9 +580,9 @@ function App() {
       </Modal>
 
       {/* --- MODAL DE CATEGORIAS --- */}
-      <Modal 
-        isOpen={isCategoryModalOpen} 
-        onClose={() => setIsCategoryModalOpen(false)} 
+      <Modal
+        isOpen={isCategoryModalOpen}
+        onClose={() => setIsCategoryModalOpen(false)}
         title="Gerenciar Categorias"
       >
         <div className="space-y-6">
@@ -559,7 +593,7 @@ function App() {
             </h4>
             <form onSubmit={handleCategorySubmit} className="space-y-3">
               <div className="grid grid-cols-1 gap-3">
-                <Input 
+                <Input
                   placeholder="Nome (Ex: Roupas)"
                   value={catName}
                   onChange={(e) => setCatName(e.target.value)}
@@ -585,7 +619,7 @@ function App() {
                     <div>
                       <div className="font-medium text-zinc-200 text-sm">{cat.name}</div>
                     </div>
-                    <button 
+                    <button
                       onClick={() => handleDeleteCategory(cat.id)}
                       className="p-1.5 text-zinc-500 hover:text-red-400 hover:bg-red-500/10 rounded-md transition-colors opacity-0 group-hover:opacity-100"
                       title="Excluir Categoria"
